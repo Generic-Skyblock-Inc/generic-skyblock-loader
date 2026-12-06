@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "gsm-loader",
+  "version": "${version}",
+  "name": "Generic SkyBlock Loader",
+  "description": "downloads and loads the latest gsm release before minecraft starts",
+  "environment": "client",
+  "license": "MIT",
+  "languageAdapters": {
+    "gsm-loader": "dev.gsm.loader.GsmLoaderAdapter"
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "java": ">=21"
+  }
+}
