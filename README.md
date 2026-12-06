@@ -1,0 +1,37 @@
+# Generic Skyblock Loader
+
+preboot auto update loader for [generic-skyblock-mod](https://github.com/Generic-Skyblock-Inc/generic-skyblock-mod)
+
+one jar works for every supported minecraft version, it checks the latest release and loads the matching gsm jar before minecraft initializes so you dont have to restart to update
+
+## how to use
+
+1. install fabric loader, fabric api and fabric language kotlin for your minecraft version (see [generic-skyblock-mod](https://github.com/Generic-Skyblock-Inc/generic-skyblock-mod#how-to-install))
+2. put `gsm-loader.jar` in your `.minecraft/mods` folder
+3. remove any manual `gsm-*.jar` from `mods` (if one is left in `mods`, the loader skips auto loading)
+
+downloaded jars are verified against `SHA256SUMS.txt` and cached in `.minecraft/gsm/loader`, offline launches fall back to the cached jar
+
+## jvm flags
+
+* `-Dgsm.loader.offline=true` skip network check and boot the cached jar
+* `-Dgsm.loader.skip=true` skip loading gsm
+
+## building from source
+
+```
+./gradlew check
+```
+
+the jar ends up in `build/libs`
+
+## repos
+
+* [generic-skyblock-mod](https://github.com/Generic-Skyblock-Inc/generic-skyblock-mod) - minecraft fabric mod for 26.2 and 26.3
+* [generic-skyblock-loader](https://github.com/Generic-Skyblock-Inc/generic-skyblock-loader) - preboot auto update loader jar
+* [generic-skyblock-web](https://github.com/Generic-Skyblock-Inc/generic-skyblock-web) - website and api ([genericskyblockmod.com](https://genericskyblockmod.com))
+* [generic-skyblock-bot](https://github.com/Generic-Skyblock-Inc/generic-skyblock-bot) - discord skyblock stats bot
+
+## license
+
+this project is licensed under the **[mit license](LICENSE)**
