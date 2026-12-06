@@ -1,0 +1,43 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build and test
+        run: ./gradlew clean check --console=plain
+
+      - name: Verify jar
+        run: |
+          VERSION=$(sed -n 's/^loader_mod_version=//p' gradle.properties | tr -d '\r')
+          jar="build/libs/gsm-loader-$VERSION.jar"
+          [[ -f "$jar" ]] || { echo "Missing build artifact: $jar" >&2; exit 1; }
+          unzip -tq "$jar"
+          if (( $(stat -c %s "$jar") > 1024 * 1024 )); then
+            echo "$jar exceeds 1 MB" >&2
+            exit 1
+          fi

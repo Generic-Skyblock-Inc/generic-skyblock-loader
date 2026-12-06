@@ -1,0 +1,126 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Upload artifacts without publishing a release
+        type: boolean
+        default: false
+      version_override:
+        description: Override loader_mod_version from gradle.properties
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve release version
+        id: version
+        env:
+          VERSION_OVERRIDE: ${{ inputs.version_override }}
+        run: |
+          version=${VERSION_OVERRIDE:-$(sed -n 's/^loader_mod_version=//p' gradle.properties | tr -d '\r')}
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo 'Expected loader_mod_version or version_override in X.Y.Z semver format' >&2
+            exit 1
+          fi
+          printf 'version=%s\ntag=v%s\n' "$version" "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check release availability
+        if: inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh api "repos/$GH_REPO/releases/tags/$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists. Bump loader_mod_version in gradle.properties." >&2
+            exit 1
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists on remote. Bump loader_mod_version in gradle.properties." >&2
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build and test
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./gradlew clean check "-Ploader_mod_version=$VERSION" --console=plain
+
+      - name: Verify and collect jars
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          jar="build/libs/gsm-loader-$VERSION.jar"
+          [[ -f "$jar" ]] || { echo "Missing build artifact: $jar" >&2; exit 1; }
+          unzip -tq "$jar"
+          if (( $(stat -c %s "$jar") > 1024 * 1024 )); then
+            echo "$jar exceeds 1 MB" >&2
+            exit 1
+          fi
+          assets="$RUNNER_TEMP/release-assets"
+          rm -rf -- "$assets"
+          mkdir -p "$assets"
+          cp -- "$jar" "$assets/gsm-loader-$VERSION.jar"
+          cp -- "$jar" "$assets/gsm-loader.jar"
+          cd "$assets"
+          sha256sum -- *.jar > SHA256SUMS.txt
+
+      - name: Upload dry run artifacts
+        if: inputs.dry_run == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ steps.version.outputs.tag }}
+          path: ${{ runner.temp }}/release-assets/
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists on remote. Refusing to overwrite." >&2
+            exit 1
+          fi
+          assets="$RUNNER_TEMP/release-assets"
+          notes="$assets/notes.md"
+          previous=$(git describe --tags --first-parent --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude "$TAG" "$GITHUB_SHA" 2>/dev/null || true)
+          range=${previous:+$previous..}$GITHUB_SHA
+          git log --no-merges --format='- %s' "$range" -- > "$notes"
+          if [[ ! -s "$notes" ]]; then
+            printf 'Release %s.\n' "$TAG" > "$notes"
+          fi
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file "$notes" "$assets"/*.jar "$assets/SHA256SUMS.txt"
+
+      - name: Clean release assets
+        if: always()
+        run: rm -rf -- "${RUNNER_TEMP:?}/release-assets"
