@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 import net.fabricmc.loader.api.SemanticVersion;
@@ -145,14 +146,19 @@ final class ReleaseCache {
     }
 
     Path commitJar(Path partFile, String localFileName, CacheState state) throws IOException {
+        Path target = store(partFile, localFileName);
+        writeState(state);
+        cleanupOldFiles(state.mcVersion(), Set.of(localFileName));
+        return target;
+    }
+
+    Path store(Path partFile, String localFileName) throws IOException {
         Files.createDirectories(cacheDir);
         Path target = resolveSafeChild(localFileName);
         if (target == null) {
             throw new IOException("Invalid target file name: " + localFileName);
         }
         moveReplacing(partFile, target);
-        writeState(state);
-        cleanupOldFiles(state.mcVersion(), target.getFileName().toString());
         return target;
     }
 
@@ -179,7 +185,7 @@ final class ReleaseCache {
         }
     }
 
-    void cleanupOldFiles(String mcVersion, String keepFileName) {
+    void cleanupOldFiles(String mcVersion, Set<String> keepFileNames) {
         if (!Files.isDirectory(cacheDir, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
@@ -191,7 +197,7 @@ final class ReleaseCache {
                     continue;
                 }
                 String name = file.getFileName().toString();
-                boolean oldJar = name.startsWith(jarPrefix) && name.endsWith(".jar") && !name.equals(keepFileName);
+                boolean oldJar = name.startsWith(jarPrefix) && name.endsWith(".jar") && !keepFileNames.contains(name);
                 boolean staleTemp = (name.endsWith(".part") || name.endsWith(".tmp"))
                     && isOlderThan(file, cutoff);
                 if (oldJar || staleTemp) {

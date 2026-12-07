@@ -8,15 +8,18 @@ import java.net.URI;
 import java.net.UnknownHostException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import javax.net.ssl.SSLException;
 
 final class ReleaseUpdater {
-    private static final class UnsupportedMinecraftException extends IOException {
+    static final class UnsupportedMinecraftException extends IOException {
         UnsupportedMinecraftException(String message) {
             super(message);
         }
@@ -98,17 +101,68 @@ final class ReleaseUpdater {
             return upToDate.get();
         }
 
+        return ensureDownloaded(mcVersion, assetFromChecksums(latestTag, mcVersion), initialState);
+    }
+
+    private ReleaseAsset assetFromChecksums(String latestTag, String mcVersion) throws IOException {
+        String modVersion = AssetSelector.extractModVersion(latestTag);
         String sumsText = http.fetchChecksums(latestTag);
         Map<String, String> checksums = ChecksumParser.parse(sumsText);
         if (checksums.isEmpty()) {
             throw new IOException("SHA256SUMS.txt contained no checksums");
         }
-
         String assetName = selectAssetOrThrow(checksums.keySet(), mcVersion, latestTag);
         String expectedSha = checksums.get(assetName);
         URI downloadUri = http.releaseAssetUri(latestTag, assetName);
-        ReleaseAsset asset = new ReleaseAsset(latestTag, modVersion, assetName, downloadUri, expectedSha);
-        return ensureDownloaded(mcVersion, asset, initialState);
+        return new ReleaseAsset(latestTag, modVersion, assetName, downloadUri, expectedSha);
+    }
+
+    ReleaseAsset latestAsset(String mcVersion) throws IOException {
+        IOException primary;
+        try {
+            return assetFromChecksums(http.resolveLatestTag(), mcVersion);
+        } catch (UnsupportedMinecraftException unsupported) {
+            throw unsupported;
+        } catch (IOException failure) {
+            primary = failure;
+        } catch (IllegalArgumentException invalid) {
+            primary = new IOException(invalid.getMessage(), invalid);
+        }
+        try {
+            return assetFromApi(stable(http.fetchGitHubApiLatest()), mcVersion);
+        } catch (IOException fallback) {
+            fallback.addSuppressed(primary);
+            throw fallback;
+        } catch (IllegalArgumentException invalid) {
+            IOException failure = new IOException(invalid.getMessage(), invalid);
+            failure.addSuppressed(primary);
+            throw failure;
+        }
+    }
+
+    ResolvedJar download(String mcVersion, ReleaseAsset asset) throws IOException {
+        String localFileName = AssetSelector.localCacheFileName(mcVersion, asset.modVersion());
+        Optional<ResolvedJar> existing = cache.verifyExpectedFile(localFileName, asset.sha256(), asset.tag(), asset.modVersion());
+        if (existing.isPresent()) return existing.get();
+        LoaderLog.info("downloading gsm %s for minecraft %s (%s)", asset.modVersion(), mcVersion, asset.fileName());
+        Path partFile = cache.newPartFile(localFileName);
+        try {
+            String actualSha = http.downloadToPart(asset.downloadUri(), partFile, ReleaseHttpClient.MAX_JAR_BYTES);
+            JarVerifier.verifySha256(actualSha, asset.sha256());
+            JarVerifier.ModIdentity identity = JarVerifier.verifyModJar(partFile, asset.modVersion());
+            return new ResolvedJar(cache.store(partFile, localFileName), identity.version(), asset.tag(), actualSha, false);
+        } finally {
+            Files.deleteIfExists(partFile);
+        }
+    }
+
+    void promote(String mcVersion, ResolvedJar jar, Set<String> keep) throws IOException {
+        String fileName = jar.jarPath().getFileName().toString();
+        cache.writeState(new ReleaseCache.CacheState(jar.tag(), jar.version(), fileName, jar.sha256(), mcVersion));
+        Set<String> kept = new HashSet<>(keep);
+        kept.add(fileName);
+        cache.cleanupOldFiles(mcVersion, kept);
+        LoaderLog.info("gsm %s is staged for the next launch", jar.version());
     }
 
     private ResolvedJar resolveViaGitHubApi(
@@ -116,10 +170,7 @@ final class ReleaseUpdater {
         Optional<ReleaseCache.CacheState> initialState,
         CompletableFuture<Optional<ResolvedJar>> preVerifiedCache
     ) throws IOException {
-        ReleaseHttpClient.ApiRelease release = http.fetchGitHubApiLatest();
-        if (release.draft() || release.prerelease()) {
-            throw new IOException("latest github release " + release.tag() + " is not a stable release");
-        }
+        ReleaseHttpClient.ApiRelease release = stable(http.fetchGitHubApiLatest());
         String latestTag = release.tag();
         String modVersion = AssetSelector.extractModVersion(latestTag);
 
@@ -127,6 +178,19 @@ final class ReleaseUpdater {
         if (upToDate.isPresent()) {
             return upToDate.get();
         }
+        return ensureDownloaded(mcVersion, assetFromApi(release, mcVersion), initialState);
+    }
+
+    private static ReleaseHttpClient.ApiRelease stable(ReleaseHttpClient.ApiRelease release) throws IOException {
+        if (release.draft() || release.prerelease()) {
+            throw new IOException("latest github release " + release.tag() + " is not a stable release");
+        }
+        return release;
+    }
+
+    private ReleaseAsset assetFromApi(ReleaseHttpClient.ApiRelease release, String mcVersion) throws IOException {
+        String latestTag = release.tag();
+        String modVersion = AssetSelector.extractModVersion(latestTag);
 
         Map<String, ReleaseHttpClient.ApiAsset> assetsByName = new LinkedHashMap<>();
         ReleaseHttpClient.ApiAsset checksumsAsset = null;
@@ -153,8 +217,7 @@ final class ReleaseUpdater {
         if (!JarVerifier.isValidSha256(expectedSha)) {
             throw new IOException("no valid sha-256 digest available for " + assetName);
         }
-        ReleaseAsset asset = new ReleaseAsset(latestTag, modVersion, assetName, selected.downloadUri(), expectedSha);
-        return ensureDownloaded(mcVersion, asset, initialState);
+        return new ReleaseAsset(latestTag, modVersion, assetName, selected.downloadUri(), expectedSha);
     }
 
     private Optional<ResolvedJar> matchUpToDateCache(
@@ -184,7 +247,7 @@ final class ReleaseUpdater {
         Optional<ResolvedJar> existing = cache.verifyExpectedFile(localFileName, asset.sha256(), asset.tag(), asset.modVersion());
         if (existing.isPresent()) {
             cache.writeState(new ReleaseCache.CacheState(asset.tag(), existing.get().version(), localFileName, asset.sha256(), mcVersion));
-            cache.cleanupOldFiles(mcVersion, localFileName);
+            cache.cleanupOldFiles(mcVersion, Set.of(localFileName));
             LoaderLog.info("gsm %s for minecraft %s is already cached", existing.get().version(), mcVersion);
             return existing.get();
         }
@@ -264,7 +327,7 @@ final class ReleaseUpdater {
         return false;
     }
 
-    private static String selectAssetOrThrow(java.util.Collection<String> assetNames, String mcVersion, String tag) throws UnsupportedMinecraftException {
+    private static String selectAssetOrThrow(Collection<String> assetNames, String mcVersion, String tag) throws UnsupportedMinecraftException {
         Optional<String> selected = AssetSelector.selectFileName(assetNames, mcVersion, tag);
         if (selected.isPresent()) {
             return selected.get();

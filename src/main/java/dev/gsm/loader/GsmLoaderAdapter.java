@@ -16,6 +16,11 @@ public final class GsmLoaderAdapter implements LanguageAdapter {
             } catch (Throwable failure) {
                 LoaderLog.error("hot reload framework failed to boot, mods load normally", failure);
             }
+            try {
+                LiveUpdates.start(FabricLoaderImpl.INSTANCE);
+            } catch (Throwable failure) {
+                LoaderLog.error("live gsm updates failed to start", failure);
+            }
         }
     }
 
