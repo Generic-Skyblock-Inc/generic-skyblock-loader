@@ -1,0 +1,7 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "dev.gsm.loader.reload.hook",
+  "plugin": "dev.gsm.loader.reload.KnotHookPlugin",
+  "compatibilityLevel": "JAVA_21"
+}

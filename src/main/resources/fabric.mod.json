@@ -12,5 +12,13 @@
   "depends": {
     "fabricloader": ">=0.16.0",
     "java": ">=21"
-  }
+  },
+  "entrypoints": {
+    "client": [
+      "dev.gsm.loader.reload.HotReloadClient"
+    ]
+  },
+  "mixins": [
+    "gsm-loader.hotreload.mixins.json"
+  ]
 }

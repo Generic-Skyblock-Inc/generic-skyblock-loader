@@ -1,12 +1,22 @@
 package dev.gsm.loader;
 
+import dev.gsm.loader.reload.HotReloadFramework;
 import net.fabricmc.loader.api.LanguageAdapter;
 import net.fabricmc.loader.api.LanguageAdapterException;
 import net.fabricmc.loader.api.ModContainer;
+import net.fabricmc.loader.impl.FabricLoaderImpl;
 
 public final class GsmLoaderAdapter implements LanguageAdapter {
     public GsmLoaderAdapter() {
-        GsmBootstrap.run();
+        try {
+            GsmBootstrap.run();
+        } finally {
+            try {
+                HotReloadFramework.boot(FabricLoaderImpl.INSTANCE);
+            } catch (Throwable failure) {
+                LoaderLog.error("hot reload framework failed to boot, mods load normally", failure);
+            }
+        }
     }
 
     @Override
