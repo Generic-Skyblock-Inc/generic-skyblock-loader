@@ -26,8 +26,14 @@ import org.objectweb.asm.tree.LineNumberNode;
 import org.objectweb.asm.tree.LocalVariableNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.MultiANewArrayInsnNode;
 import org.objectweb.asm.tree.TryCatchBlockNode;
 import org.objectweb.asm.tree.VarInsnNode;
+import org.objectweb.asm.tree.analysis.Analyzer;
+import org.objectweb.asm.tree.analysis.AnalyzerException;
+import org.objectweb.asm.tree.analysis.Frame;
+import org.objectweb.asm.tree.analysis.SourceInterpreter;
+import org.objectweb.asm.tree.analysis.SourceValue;
 import org.spongepowered.asm.mixin.MixinEnvironment;
 import org.spongepowered.asm.mixin.injection.struct.InjectionNodes.InjectionNode;
 import org.spongepowered.asm.mixin.injection.struct.Target;
@@ -140,18 +146,30 @@ final class RedirectReplay implements IExtension, Opcodes {
         List<Site> sites = new ArrayList<>();
         List<WrapOpSite> wrapOps = new ArrayList<>();
         for (MethodNode method : node.methods) {
+            Frame<SourceValue>[] frames = null;
+            boolean analyzed = false;
             for (AbstractInsnNode insn : method.instructions.toArray()) {
                 if (!(insn instanceof MethodInsnNode call) || !call.owner.equals(node.name)) continue;
                 MethodNode handler = merged.get(call.name + call.desc);
                 if (handler == null) continue;
                 try {
-                    Site site = unredirect(method, call, handler);
+                    if (!analyzed) {
+                        frames = analyze(node.name, method);
+                        analyzed = true;
+                    }
+                    Site site = unredirect(method, call, handler, frames);
                     if (site != null) {
                         sites.add(site);
+                        frames = null;
+                        analyzed = false;
                         continue;
                     }
-                    WrapOpSite wrapOp = unwrapOperation(node, method, call, handler, merged, byKey, existingBridges);
-                    if (wrapOp != null) wrapOps.add(wrapOp);
+                    WrapOpSite wrapOp = unwrapOperation(node, method, call, handler, merged, byKey, existingBridges, frames);
+                    if (wrapOp != null) {
+                        wrapOps.add(wrapOp);
+                        frames = null;
+                        analyzed = false;
+                    }
                 } catch (RuntimeException failure) {
                     log.accept("debug", "[weaver] could not replay " + call.name + " in " + node.name + "." + method.name + ": " + failure);
                 }
@@ -225,26 +243,37 @@ final class RedirectReplay implements IExtension, Opcodes {
     }
 
     private WrapOpSite unwrapOperation(ClassNode node, MethodNode method, MethodInsnNode call, MethodNode handler,
-                                       Map<String, MethodNode> merged, Map<String, MethodNode> byKey, Set<String> existingBridges) {
+                                       Map<String, MethodNode> merged, Map<String, MethodNode> byKey, Set<String> existingBridges,
+                                       Frame<SourceValue>[] frames) {
         Type[] handlerArgs = Type.getArgumentTypes(handler.desc);
         if (handlerArgs.length == 0 || !isOperationType(handlerArgs[handlerArgs.length - 1])) return null;
         boolean handlerStatic = (handler.access & ACC_STATIC) != 0;
         if (handlerStatic != (call.getOpcode() == INVOKESTATIC)) return null;
+        if (frames == null) return null;
 
-        AbstractInsnNode prev = prevReal(call.getPrevious());
-        if (!(prev instanceof InvokeDynamicInsnNode indy)) return null;
+        int callIndex = method.instructions.indexOf(call);
+        if (callIndex < 0 || callIndex >= frames.length) return null;
+        Frame<SourceValue> callFrame = frames[callIndex];
+        int totalPopped = handlerArgs.length + (handlerStatic ? 0 : 1);
+        if (callFrame == null || callFrame.getStackSize() < totalPopped) return null;
+
+        int opSlot = callFrame.getStackSize() - 1;
+        AbstractInsnNode opProducer = soleProducer(method, frames, callIndex, opSlot);
+        if (!(opProducer instanceof InvokeDynamicInsnNode indy)) return null;
         if (!"call".equals(indy.name) || !isOperationType(Type.getReturnType(indy.desc))) return null;
 
         Type[] indyArgs = Type.getArgumentTypes(indy.desc);
         if (indyArgs.length > 1) return null;
         boolean capturesThis = indyArgs.length == 1;
         AbstractInsnNode captureInsn = null;
-        AbstractInsnNode cursor = prevReal(indy.getPrevious());
         if (capturesThis) {
             if (!indyArgs[0].getInternalName().equals(node.name)) return null;
-            if (!(cursor instanceof VarInsnNode load) || load.getOpcode() != ALOAD || load.var != 0) return null;
-            captureInsn = cursor;
-            cursor = prevReal(cursor.getPrevious());
+            int indyIndex = method.instructions.indexOf(indy);
+            if (indyIndex < 0 || indyIndex >= frames.length) return null;
+            Frame<SourceValue> indyFrame = frames[indyIndex];
+            if (indyFrame == null || indyFrame.getStackSize() < 1) return null;
+            captureInsn = soleThisLoad(method, frames, indyIndex, indyFrame.getStackSize() - 1);
+            if (captureInsn == null) return null;
         }
 
         MethodNode bridge = bridgeMethod(node, indy, byKey);
@@ -252,15 +281,10 @@ final class RedirectReplay implements IExtension, Opcodes {
         MethodInsnNode original = extractBridgeInvoke(node, bridge, handlerArgs.length - 1, Type.getReturnType(handler.desc), merged, byKey, new HashSet<>());
         if (original == null) return null;
 
-        int argCount = handlerArgs.length - 1;
         AbstractInsnNode receiver = null;
         if (!handlerStatic) {
-            for (int i = 0; i < argCount; i++) {
-                if (!(cursor instanceof VarInsnNode load) || load.getOpcode() < ILOAD || load.getOpcode() > ALOAD) return null;
-                cursor = prevReal(cursor.getPrevious());
-            }
-            if (!(cursor instanceof VarInsnNode self) || self.getOpcode() != ALOAD || self.var != 0) return null;
-            receiver = cursor;
+            receiver = soleThisLoad(method, frames, callIndex, callFrame.getStackSize() - totalPopped);
+            if (receiver == null || receiver == captureInsn) return null;
         }
 
         LabelNode marker = null;
@@ -280,11 +304,94 @@ final class RedirectReplay implements IExtension, Opcodes {
         return new WrapOpSite(method, originalClone, call, marker, handlerStatic, capturesThis, indy, mixin, Set.copyOf(existingBridges));
     }
 
-    private static AbstractInsnNode prevReal(AbstractInsnNode insn) {
-        while (insn != null && (insn instanceof LabelNode || insn instanceof LineNumberNode || insn instanceof FrameNode)) {
-            insn = insn.getPrevious();
+    private Frame<SourceValue>[] analyze(String owner, MethodNode method) {
+        try {
+            return new Analyzer<>(new SourceInterpreter()).analyze(owner, method);
+        } catch (AnalyzerException failure) {
+            log.accept("debug", "[weaver] stack analysis failed for " + owner + "." + method.name + ": " + failure.getMessage());
+            return null;
         }
-        return insn;
+    }
+
+    private static AbstractInsnNode soleThisLoad(MethodNode method, Frame<SourceValue>[] frames, int consumerIndex, int stackSlot) {
+        AbstractInsnNode producer = soleProducer(method, frames, consumerIndex, stackSlot);
+        if (producer instanceof VarInsnNode load && load.getOpcode() == ALOAD && load.var == 0) return load;
+        return null;
+    }
+
+    private static AbstractInsnNode soleProducer(MethodNode method, Frame<SourceValue>[] frames, int consumerIndex, int stackSlot) {
+        Frame<SourceValue> frame = frames[consumerIndex];
+        if (frame == null || stackSlot < 0 || stackSlot >= frame.getStackSize()) return null;
+        Set<AbstractInsnNode> producers = frame.getStack(stackSlot).insns;
+        if (producers.size() != 1) return null;
+        AbstractInsnNode producer = producers.iterator().next();
+        if (!exclusivelyConsumedBy(method, frames, producer, consumerIndex, stackSlot)) return null;
+        return producer;
+    }
+
+    private static boolean exclusivelyConsumedBy(MethodNode method, Frame<SourceValue>[] frames, AbstractInsnNode producer,
+                                                 int consumerIndex, int consumerSlot) {
+        AbstractInsnNode[] insns = method.instructions.toArray();
+        for (int i = 0; i < insns.length && i < frames.length; i++) {
+            Frame<SourceValue> frame = frames[i];
+            if (frame == null) continue;
+            int popped = poppedSlots(insns[i], frame);
+            if (popped <= 0) continue;
+            int stackSize = frame.getStackSize();
+            int start = Math.max(0, stackSize - popped);
+            for (int s = start; s < stackSize; s++) {
+                if (i == consumerIndex && s == consumerSlot) continue;
+                if (frame.getStack(s).insns.contains(producer)) return false;
+            }
+        }
+        return true;
+    }
+
+    private static int poppedSlots(AbstractInsnNode insn, Frame<SourceValue> frame) {
+        int op = insn.getOpcode();
+        if (op < 0) return 0;
+        return switch (op) {
+            case NOP, ACONST_NULL, ICONST_M1, ICONST_0, ICONST_1, ICONST_2, ICONST_3, ICONST_4, ICONST_5,
+                 LCONST_0, LCONST_1, FCONST_0, FCONST_1, FCONST_2, DCONST_0, DCONST_1,
+                 BIPUSH, SIPUSH, LDC, ILOAD, LLOAD, FLOAD, DLOAD, ALOAD,
+                 IINC, GOTO, JSR, RET, RETURN, GETSTATIC, NEW -> 0;
+            case ISTORE, LSTORE, FSTORE, DSTORE, ASTORE,
+                 POP, DUP,
+                 INEG, LNEG, FNEG, DNEG,
+                 I2L, I2F, I2D, L2I, L2F, L2D, F2I, F2L, F2D, D2I, D2L, D2F, I2B, I2C, I2S,
+                 IFEQ, IFNE, IFLT, IFGE, IFGT, IFLE, IFNULL, IFNONNULL,
+                 TABLESWITCH, LOOKUPSWITCH,
+                 IRETURN, LRETURN, FRETURN, DRETURN, ARETURN, ATHROW,
+                 PUTSTATIC, GETFIELD,
+                 NEWARRAY, ANEWARRAY, ARRAYLENGTH, CHECKCAST, INSTANCEOF,
+                 MONITORENTER, MONITOREXIT -> 1;
+            case IALOAD, LALOAD, FALOAD, DALOAD, AALOAD, BALOAD, CALOAD, SALOAD,
+                 DUP_X1, SWAP,
+                 IADD, LADD, FADD, DADD, ISUB, LSUB, FSUB, DSUB,
+                 IMUL, LMUL, FMUL, DMUL, IDIV, LDIV, FDIV, DDIV,
+                 IREM, LREM, FREM, DREM,
+                 ISHL, LSHL, ISHR, LSHR, IUSHR, LUSHR,
+                 IAND, LAND, IOR, LOR, IXOR, LXOR,
+                 LCMP, FCMPL, FCMPG, DCMPL, DCMPG,
+                 IF_ICMPEQ, IF_ICMPNE, IF_ICMPLT, IF_ICMPGE, IF_ICMPGT, IF_ICMPLE,
+                 IF_ACMPEQ, IF_ACMPNE,
+                 PUTFIELD -> 2;
+            case IASTORE, LASTORE, FASTORE, DASTORE, AASTORE, BASTORE, CASTORE, SASTORE -> 3;
+            case POP2, DUP2 -> topIsCategory2(frame, 1) ? 1 : 2;
+            case DUP_X2 -> topIsCategory2(frame, 2) ? 2 : 3;
+            case DUP2_X1 -> topIsCategory2(frame, 1) ? 2 : 3;
+            case DUP2_X2 -> Math.min(4, frame.getStackSize());
+            case INVOKEVIRTUAL, INVOKESPECIAL, INVOKEINTERFACE -> Type.getArgumentTypes(((MethodInsnNode) insn).desc).length + 1;
+            case INVOKESTATIC -> Type.getArgumentTypes(((MethodInsnNode) insn).desc).length;
+            case INVOKEDYNAMIC -> Type.getArgumentTypes(((InvokeDynamicInsnNode) insn).desc).length;
+            case MULTIANEWARRAY -> ((MultiANewArrayInsnNode) insn).dims;
+            default -> frame.getStackSize();
+        };
+    }
+
+    private static boolean topIsCategory2(Frame<SourceValue> frame, int fromTop) {
+        int idx = frame.getStackSize() - fromTop;
+        return idx >= 0 && frame.getStack(idx).getSize() == 2;
     }
 
     private static boolean isOperationType(Type type) {
@@ -341,7 +448,7 @@ final class RedirectReplay implements IExtension, Opcodes {
         return found;
     }
 
-    private Site unredirect(MethodNode method, MethodInsnNode call, MethodNode handler) {
+    private Site unredirect(MethodNode method, MethodInsnNode call, MethodNode handler, Frame<SourceValue>[] frames) {
         AnnotationNode mergedInfo = annotation(handler, MERGED);
         String mixin = (String) value(mergedInfo, "mixin");
         if (mixin == null) return null;
@@ -352,13 +459,14 @@ final class RedirectReplay implements IExtension, Opcodes {
         if (handlerStatic != (call.getOpcode() == INVOKESTATIC)) return null;
         AbstractInsnNode receiver = null;
         if (!handlerStatic) {
-            AbstractInsnNode cursor = call.getPrevious();
-            for (int i = 0; i < handlerArgs.length; i++) {
-                if (!(cursor instanceof VarInsnNode load) || load.getOpcode() < ILOAD || load.getOpcode() > ALOAD) return null;
-                cursor = cursor.getPrevious();
-            }
-            if (!(cursor instanceof VarInsnNode self) || self.getOpcode() != ALOAD || self.var != 0) return null;
-            receiver = cursor;
+            if (frames == null) return null;
+            int callIndex = method.instructions.indexOf(call);
+            if (callIndex < 0 || callIndex >= frames.length) return null;
+            Frame<SourceValue> callFrame = frames[callIndex];
+            int totalPopped = handlerArgs.length + 1;
+            if (callFrame == null || callFrame.getStackSize() < totalPopped) return null;
+            receiver = soleThisLoad(method, frames, callIndex, callFrame.getStackSize() - totalPopped);
+            if (receiver == null) return null;
         }
         LabelNode marker = null;
         if (receiver != null) {
@@ -470,7 +578,7 @@ final class RedirectReplay implements IExtension, Opcodes {
         }
     }
 
-    private void postLate(ITargetClassContext context) {
+    void postLate(ITargetClassContext context) {
         ClassNode node = context.getClassNode();
         replayWrapOperations(context, node);
         restoreWrapMethods(context, node);
