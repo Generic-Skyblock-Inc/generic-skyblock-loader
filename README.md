@@ -1,8 +1,8 @@
 # Generic Skyblock Loader
 
-preboot auto update loader for [generic-skyblock-mod](https://github.com/Generic-Skyblock-Inc/generic-skyblock-mod)
+preboot auto update and hot reload loader for [generic-skyblock-mod](https://github.com/Generic-Skyblock-Inc/generic-skyblock-mod)
 
-one jar works for every supported minecraft version, it checks the latest release and loads the matching gsm jar before minecraft initializes so you dont have to restart to update
+one jar works for every supported minecraft version, it checks the latest release before minecraft initializes and checks for updates in-game so you can reload gsm with `/hotreload apply gsm` without restarting
 
 ## how to use
 
@@ -12,10 +12,17 @@ one jar works for every supported minecraft version, it checks the latest releas
 
 downloaded jars are verified against `SHA256SUMS.txt` and cached in `.minecraft/gsm/loader`, offline launches fall back to the cached jar
 
+## commands
+
+* `/hotreload check` check for a new gsm release now
+* `/hotreload apply gsm` swap to a downloaded update in-game without restarting
+
 ## jvm flags
 
 * `-Dgsm.loader.offline=true` skip network check and boot the cached jar
 * `-Dgsm.loader.skip=true` skip loading gsm
+* `-Dhotreload.disable=true` disable the hot reload framework and load normally
+* `-Dhotreload.updates=false` disable in-game update checks
 
 ## building from source
 
