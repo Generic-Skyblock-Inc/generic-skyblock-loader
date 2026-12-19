@@ -147,6 +147,23 @@ final class ReleaseUpdaterTest {
     }
 
     @Test
+    void readsLatestVersionWithoutDownloadingReleaseFiles(@TempDir Path cacheDir) throws Exception {
+        ReleaseUpdater updater = newUpdater(cacheDir);
+        assertEquals("0.1.11", updater.latestVersion());
+        assertEquals(0, apiHits.get());
+
+        latestStatus.set(500);
+        apiJsonOverride.set("{\"tag_name\":\"v0.1.12\",\"draft\":false,\"prerelease\":false,\"assets\":[]}");
+        assertEquals("0.1.12", updater.latestVersion());
+        assertEquals(1, apiHits.get());
+
+        apiJsonOverride.set(null);
+        assertThrows(IOException.class, updater::latestVersion);
+        assertEquals(0, checksumHits.get());
+        assertEquals(0, jarHits.get());
+    }
+
+    @Test
     void redownloadsWhenCachedJarIsCorrupted(@TempDir Path cacheDir) throws Exception {
         byte[] jar11 = fakeGsmJar("gsm", "0.1.11");
         String sha11 = sha256(jar11);

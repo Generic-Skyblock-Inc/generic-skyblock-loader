@@ -117,6 +117,20 @@ final class ReleaseUpdater {
         return new ReleaseAsset(latestTag, modVersion, assetName, downloadUri, expectedSha);
     }
 
+    String latestVersion() throws IOException {
+        try {
+            return AssetSelector.extractModVersion(http.resolveLatestTag());
+        } catch (IOException | IllegalArgumentException primary) {
+            try {
+                return AssetSelector.extractModVersion(stable(http.fetchGitHubApiLatest()).tag());
+            } catch (IOException | IllegalArgumentException fallback) {
+                IOException failure = new IOException(fallback.getMessage(), fallback);
+                failure.addSuppressed(primary);
+                throw failure;
+            }
+        }
+    }
+
     ReleaseAsset latestAsset(String mcVersion) throws IOException {
         IOException primary;
         try {

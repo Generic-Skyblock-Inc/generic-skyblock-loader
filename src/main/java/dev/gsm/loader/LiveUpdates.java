@@ -114,14 +114,15 @@ public final class LiveUpdates {
         ReleaseUpdater updater = new ReleaseUpdater(new ReleaseHttpClient(config), cache);
         ReleaseAsset asset;
         try {
+            String latest = updater.latestVersion();
+            if (!newer(latest, current)) return Status.of("current", current, null);
+            Status handled = HANDLED.get(latest);
+            if (handled != null) return handled;
             asset = updater.latestAsset(minecraft);
         } catch (IOException e) {
             return Status.of(e instanceof ReleaseUpdater.UnsupportedMinecraftException ? "unsupported" : "failed", null, e.getMessage());
         }
         String version = asset.modVersion();
-        if (!newer(version, current)) return Status.of("current", current, null);
-        Status handled = HANDLED.get(version);
-        if (handled != null) return handled;
         ResolvedJar jar;
         try {
             jar = updater.download(minecraft, asset);
