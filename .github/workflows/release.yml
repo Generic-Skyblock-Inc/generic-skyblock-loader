@@ -87,7 +87,6 @@ jobs:
           assets="$RUNNER_TEMP/release-assets"
           rm -rf -- "$assets"
           mkdir -p "$assets"
-          cp -- "$jar" "$assets/gsm-loader-$VERSION.jar"
           cp -- "$jar" "$assets/gsm-loader.jar"
           cd "$assets"
           sha256sum -- *.jar > SHA256SUMS.txt
