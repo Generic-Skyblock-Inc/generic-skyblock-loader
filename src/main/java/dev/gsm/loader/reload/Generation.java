@@ -13,7 +13,7 @@ final class Generation {
     final WeaverHost weaver;
     final Set<String> targets;
     final Map<String, String> holders = new ConcurrentHashMap<>();
-    final Set<String> degraded = ConcurrentHashMap.newKeySet();
+    final Map<String, String> degraded = new ConcurrentHashMap<>();
     private final Set<String> reloadable;
     private volatile WeaverHost lenient;
 
@@ -70,9 +70,10 @@ final class Generation {
                 strict.addSuppressed(retry);
                 throw strict;
             }
-            degraded.add(internalName);
+            String reason = ReloadableMod.rootMessage(strict) + " | other mixins on this class: " + ClassPipeline.otherMixins(bytes);
+            degraded.put(internalName, reason);
             ReloadLog.warn("hot reload: %s mixins on %s applied leniently, an injector found no target (another mod likely changed the same code): %s",
-                source.modId, internalName.replace('/', '.'), ReloadableMod.rootMessage(strict));
+                source.modId, internalName.replace('/', '.'), reason);
             return result;
         }
     }

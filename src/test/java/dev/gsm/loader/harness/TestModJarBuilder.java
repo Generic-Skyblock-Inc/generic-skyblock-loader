@@ -155,6 +155,7 @@ public final class TestModJarBuilder {
                         report.setProperty("mixinChain", DummyGameTarget.appendTag("start"));
                     }
 
+                    Thread.sleep(Long.getLong("gsm.test.waitMillis", 0));
                     Path resultFile = Path.of(System.getProperty("gsm.test.resultFile"));
                     Files.createDirectories(resultFile.getParent());
                     try (OutputStream out = Files.newOutputStream(resultFile)) {

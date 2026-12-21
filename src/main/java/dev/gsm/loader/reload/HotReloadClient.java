@@ -6,9 +6,11 @@ import net.fabricmc.api.ClientModInitializer;
 public final class HotReloadClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
-        if (HotReloadFramework.MODS.isEmpty()) return;
         Teardown.attempt("track client start", () -> {
-            listen("net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents", "CLIENT_STARTED", args -> HotReloadFramework.clientStarted = true);
+            listen("net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents", "CLIENT_STARTED", args -> {
+                HotReloadFramework.clientStarted = true;
+                for (String line : HotReload.status()) ReloadLog.info("%s", line);
+            });
             return null;
         });
         Teardown.attempt("register /hotreload", () -> {

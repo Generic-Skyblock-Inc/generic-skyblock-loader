@@ -125,6 +125,27 @@ final class KnotPrebootIntegrationTest {
     }
 
     @Test
+    void reportsNewerLoaderWhileHotReloadIsDisabled(@TempDir Path tempDir) throws Exception {
+        server.createContext("/loader/releases/latest", exchange -> {
+            exchange.getResponseHeaders().add("Location", baseUri + "/loader/releases/tag/v99.0.0");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+        Path dummyGameJar = TestModJarBuilder.buildDummyGameJar(tempDir.resolve("build"));
+        Path gameDir = tempDir.resolve("game");
+        Path modsDir = gameDir.resolve("mods");
+        Files.createDirectories(modsDir);
+        Files.copy(builtLoaderJar(), modsDir.resolve("gsm-loader-0.1.0.jar"));
+        publishRelease("v0.1.11", "gsm-26.2-0.1.11.jar", TestModJarBuilder.buildSyntheticGsmJar(tempDir.resolve("build"), dummyGameJar, "0.1.11"));
+
+        KnotRunResult run = runKnot(defaultJavaBin(), gameDir, dummyGameJar, "26.2", DEFAULT_EXTRA_MODS, "synthetic",
+            List.of("-Dhotreload.disable=true", "-Dgsm.test.waitMillis=7000"));
+        assertEquals(0, run.exitCode(), run.output());
+        assertTrue(run.output().contains("gsm-loader update check: available 99.0.0 (you have "), run.output());
+        assertFalse(run.output().contains("gsm update check:"), run.output());
+    }
+
+    @Test
     void skipsInjectionWhenGsmAlreadyExistsInModsFolder(@TempDir Path tempDir) throws Exception {
         Path dummyGameJar = TestModJarBuilder.buildDummyGameJar(tempDir.resolve("build"));
         Path gameDir = tempDir.resolve("game");

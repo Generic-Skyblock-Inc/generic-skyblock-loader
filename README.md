@@ -10,11 +10,14 @@ one jar works for every supported minecraft version, it checks the latest releas
 2. put `gsm-loader.jar` in your `.minecraft/mods` folder
 3. remove any manual `gsm-*.jar` from `mods` (if one is left in `mods`, the loader skips auto loading)
 
+the loader cant update itself, when a new loader is out you get a chat message with the download link, swap the jar in `mods` and restart
+
 downloaded jars are verified against `SHA256SUMS.txt` and cached in `.minecraft/gsm/loader`, offline launches fall back to the cached jar
 
 ## commands
 
-* `/hotreload check` check for a new gsm release now
+* `/hotreload check` check for a new gsm or loader release now
+* `/hotreload status` show versions, skipped mixins and the other mods on those classes, send this with bug reports
 * `/hotreload apply gsm` swap to a downloaded update in-game without restarting
 
 ## jvm flags
@@ -23,6 +26,7 @@ downloaded jars are verified against `SHA256SUMS.txt` and cached in `.minecraft/
 * `-Dgsm.loader.skip=true` skip loading gsm
 * `-Dhotreload.disable=true` disable the hot reload framework and load normally
 * `-Dhotreload.updates=false` disable in-game update checks
+* `-Dhotreload.debug=true` log more and save every changed class to `.minecraft/.hotreload/changes`
 
 ## building from source
 

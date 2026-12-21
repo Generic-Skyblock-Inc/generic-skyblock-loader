@@ -252,7 +252,7 @@ final class ReloadableMod {
                 problems.add(name.replace('/', '.') + ": " + rootMessage(e));
                 continue;
             }
-            if (next.degraded.contains(name) && !previous.degraded.contains(name)) {
+            if (next.degraded.containsKey(name) && !previous.degraded.containsKey(name)) {
                 problems.add(name.replace('/', '.') + ": a mixin injector no longer finds its target (see log)");
                 continue;
             }
@@ -265,7 +265,7 @@ final class ReloadableMod {
             plan.woven.add(woven);
             byte[] currentBytes = pipeline.current.get(name);
             if (!Arrays.equals(currentBytes, woven.bytes())) {
-                if (Boolean.getBoolean("hotreload.dumpChanges")) dumpChange(name, currentBytes, woven.bytes());
+                if (Boolean.getBoolean("hotreload.dumpChanges")) ClassPipeline.dump(name, "-" + counter, currentBytes, woven.bytes());
                 plan.redefinitions.put(entry.getValue(), woven.bytes());
                 plan.currentBytes.put(name, woven.bytes());
             }
@@ -330,19 +330,6 @@ final class ReloadableMod {
         } catch (Throwable e) {
             ReloadLog.warn("hot reload: could not reload resources of " + modId, e);
             return "assets changed: press F3+T to see them (" + rootMessage(e) + ")";
-        }
-    }
-
-    private void dumpChange(String name, byte[] before, byte[] after) {
-        try {
-            Path dir = snapshotRoot == null ? Path.of(".hotreload", "changes") : snapshotRoot.resolveSibling("changes");
-            Files.createDirectories(dir);
-            String base = name.replace('/', '.') + "-" + counter;
-            Files.write(dir.resolve(base + "-before.class"), before);
-            Files.write(dir.resolve(base + "-after.class"), after);
-            ReloadLog.info("hot reload: %s changed, dumped to %s", name.replace('/', '.'), dir);
-        } catch (IOException e) {
-            ReloadLog.debug("hot reload: could not dump %s: %s", name, e);
         }
     }
 

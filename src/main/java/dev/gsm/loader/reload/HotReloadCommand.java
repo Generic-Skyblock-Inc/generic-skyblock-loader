@@ -32,6 +32,13 @@ final class HotReloadCommand {
             ClientBridge.chat("checking for updates...");
             return 1;
         }));
+        root.then(LiteralArgumentBuilder.literal("status").executes(context -> {
+            for (String line : HotReload.status()) {
+                ReloadLog.info("%s", line);
+                ClientBridge.chat(line);
+            }
+            return 1;
+        }));
         if (FabricLoader.getInstance().isDevelopmentEnvironment()) {
             root.executes(context -> {
                 for (String modId : HotReload.reloadableMods()) reload(modId);

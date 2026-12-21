@@ -19,6 +19,7 @@ record ReleaseConfig(
 ) {
     static final String DEFAULT_OWNER = "Generic-Skyblock-Inc";
     static final String DEFAULT_REPO = "generic-skyblock-mod";
+    static final String LOADER_REPO = "generic-skyblock-loader";
     static final String TEST_BASE_URL_PROPERTY = "gsm.loader.testBaseUrl";
     static final String SKIP_PROPERTY = "gsm.loader.skip";
     static final String OFFLINE_PROPERTY = "gsm.loader.offline";
@@ -32,11 +33,15 @@ record ReleaseConfig(
     );
 
     static ReleaseConfig production(String loaderVersion) {
-        String repoBase = "https://github.com/" + DEFAULT_OWNER + "/" + DEFAULT_REPO;
+        return production(DEFAULT_REPO, loaderVersion);
+    }
+
+    private static ReleaseConfig production(String repo, String loaderVersion) {
+        String repoBase = "https://github.com/" + DEFAULT_OWNER + "/" + repo;
         return new ReleaseConfig(
             URI.create(repoBase + "/releases/latest"),
             URI.create(repoBase + "/releases/download/"),
-            URI.create("https://api.github.com/repos/" + DEFAULT_OWNER + "/" + DEFAULT_REPO + "/releases/latest"),
+            URI.create("https://api.github.com/repos/" + DEFAULT_OWNER + "/" + repo + "/releases/latest"),
             DEFAULT_METADATA_HOSTS,
             DEFAULT_DOWNLOAD_HOSTS,
             false,
@@ -53,6 +58,14 @@ record ReleaseConfig(
             return production(loaderVersion);
         }
         return loopbackForTests(URI.create(testBase.trim()), loaderVersion);
+    }
+
+    static ReleaseConfig loaderFromSystemProperties(String loaderVersion) {
+        String testBase = System.getProperty(TEST_BASE_URL_PROPERTY);
+        if (testBase == null || testBase.isBlank()) {
+            return production(LOADER_REPO, loaderVersion);
+        }
+        return loopbackForTests(URI.create(testBase.trim()).resolve("/loader"), loaderVersion);
     }
 
     static ReleaseConfig loopbackForTests(URI baseUri, String loaderVersion) {

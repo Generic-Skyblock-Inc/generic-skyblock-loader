@@ -2,20 +2,28 @@ package dev.gsm.loader.reload;
 
 import java.util.HashMap;
 import dev.gsm.loader.reload.jvm.Redefiner;
+import java.io.IOException;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.ReentrantLock;
+import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.loader.api.ModContainer;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.spongepowered.asm.mixin.transformer.meta.MixinMerged;
+import org.spongepowered.asm.util.Annotations;
 
 final class ClassPipeline {
     final Redefiner redefiner;
@@ -25,7 +33,7 @@ final class ClassPipeline {
     final Map<String, byte[]> base = new ConcurrentHashMap<>();
     final Map<String, byte[]> current = new ConcurrentHashMap<>();
     final Map<String, String> shapes = new ConcurrentHashMap<>();
-    final Set<String> failed = ConcurrentHashMap.newKeySet();
+    final Map<String, String> failed = new ConcurrentHashMap<>();
     final Map<String, Generation> pending = new ConcurrentHashMap<>();
     private final ReentrantLock lock = new ReentrantLock();
     private final Set<String> injected = ConcurrentHashMap.newKeySet();
@@ -73,16 +81,54 @@ final class ClassPipeline {
             current.put(className, woven.bytes());
             shapes.put(className, shape(woven.bytes()));
             install(woven);
+            if (ReloadLog.debug()) dump(className, "", buffer, woven.bytes());
             return woven.bytes() == buffer ? null : woven.bytes();
         } catch (Throwable failure) {
-            failed.add(className);
+            String others = otherMixins(buffer);
+            failed.put(className, ReloadableMod.rootMessage(failure) + " | other mixins on this class: " + others);
             base.put(className, buffer);
             current.put(className, buffer);
             shapes.put(className, shape(buffer));
-            ReloadLog.error("hot reload: could not weave " + className.replace('/', '.') + ", it loads without hot reload mixins", failure);
+            ReloadLog.error("hot reload: could not weave " + className.replace('/', '.') + ", it loads without hot reload mixins | other mixins on this class: " + others, failure);
             return null;
         } finally {
             lock.unlock();
+        }
+    }
+
+    static String otherMixins(byte[] bytes) {
+        try {
+            ClassNode node = new ClassNode();
+            new ClassReader(bytes).accept(node, ClassReader.SKIP_CODE);
+            Map<String, Set<String>> byMod = new TreeMap<>();
+            for (MethodNode method : node.methods) {
+                String mixin = Annotations.getValue(Annotations.getVisible(method, MixinMerged.class), "mixin");
+                if (mixin != null) byMod.computeIfAbsent(mixinOwner(mixin), id -> new TreeSet<>()).add(mixin.substring(mixin.lastIndexOf('.') + 1));
+            }
+            return byMod.isEmpty() ? "none" : byMod.toString();
+        } catch (RuntimeException | LinkageError e) {
+            return "unknown (" + e + ")";
+        }
+    }
+
+    private static String mixinOwner(String mixin) {
+        String file = mixin.replace('.', '/') + ".class";
+        for (ModContainer mod : FabricLoader.getInstance().getAllMods()) {
+            if (mod.findPath(file).isPresent()) return mod.getMetadata().getId();
+        }
+        return mixin.substring(0, mixin.lastIndexOf('.'));
+    }
+
+    static void dump(String name, String suffix, byte[] before, byte[] after) {
+        try {
+            Path dir = FabricLoader.getInstance().getGameDir().resolve(".hotreload").resolve("changes");
+            Files.createDirectories(dir);
+            String base = name.replace('/', '.') + suffix;
+            Files.write(dir.resolve(base + "-before.class"), before);
+            Files.write(dir.resolve(base + "-after.class"), after);
+            ReloadLog.info("hot reload: dumped %s to %s", base, dir);
+        } catch (IOException e) {
+            ReloadLog.debug("hot reload: could not dump %s: %s", name, e);
         }
     }
 

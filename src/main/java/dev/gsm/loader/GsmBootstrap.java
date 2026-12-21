@@ -39,9 +39,7 @@ final class GsmBootstrap {
             return;
         }
 
-        String loaderVersion = loader.getModContainer(LOADER_MOD_ID)
-            .map(container -> container.getMetadata().getVersion().getFriendlyString())
-            .orElse("unknown");
+        String loaderVersion = loaderVersion(loader);
         String mcVersion = resolveMinecraftVersion(loader);
         ReleaseConfig config = ReleaseConfig.fromSystemProperties(loaderVersion);
         Path cacheDir = loader.getGameDir().resolve("gsm").resolve("loader");
@@ -53,11 +51,19 @@ final class GsmBootstrap {
         List<ModContainerImpl> injected = FabricModInjector.inject(loader, resolved.jarPath(), cache.processedModsDir());
         int nestedCount = Math.max(0, injected.size() - 1);
         LoaderLog.info(
-            "loaded gsm %s (+%d nested) from %s",
+            "gsm-loader %s loaded gsm %s (+%d nested) for minecraft %s from %s",
+            loaderVersion,
             resolved.version(),
             nestedCount,
+            mcVersion,
             resolved.jarPath().getFileName()
         );
+    }
+
+    static String loaderVersion(FabricLoaderImpl loader) {
+        return loader.getModContainer(LOADER_MOD_ID)
+            .map(container -> container.getMetadata().getVersion().getFriendlyString())
+            .orElse("unknown");
     }
 
     private static String resolveMinecraftVersion(FabricLoaderImpl loader) {

@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
+import net.fabricmc.loader.api.FabricLoader;
 
 public final class HotReload {
     public record Result(boolean success, String message, String version, long millis, int generation) {
@@ -47,6 +48,7 @@ public final class HotReload {
 
     private static final Map<String, Offer> OFFERS = new ConcurrentHashMap<>();
     private static volatile Runnable updateCheck;
+    private static volatile Supplier<List<String>> updateSummary = List::of;
 
     private HotReload() {}
 
@@ -126,8 +128,9 @@ public final class HotReload {
         }
     }
 
-    public static void updateCheck(Runnable check) {
+    public static void updateCheck(Runnable check, Supplier<List<String>> summary) {
         updateCheck = check;
+        updateSummary = summary;
     }
 
     static boolean runUpdateCheck() {
@@ -142,7 +145,7 @@ public final class HotReload {
     }
 
     public static boolean inWorld() {
-        return ClientBridge.inWorld();
+        return HotReloadFramework.clientStarted && ClientBridge.inWorld();
     }
 
     public static void onClient(Runnable task) {
@@ -169,13 +172,38 @@ public final class HotReload {
         return generation == null ? null : generation.source.version;
     }
 
+    static List<String> status() {
+        List<String> lines = new ArrayList<>();
+        FabricLoader loader = FabricLoader.getInstance();
+        List<String> versions = new ArrayList<>();
+        for (String id : List.of("gsm-loader", "minecraft", "fabricloader", "java")) {
+            loader.getModContainer(id).ifPresent(mod -> versions.add(id + " " + mod.getMetadata().getVersion().getFriendlyString()));
+        }
+        lines.add(String.join(", ", versions));
+        ClassPipeline pipeline = HotReloadFramework.pipeline;
+        if (pipeline == null) {
+            lines.add("hot reload is off" + (Boolean.getBoolean("hotreload.disable") ? " (-Dhotreload.disable=true)" : ""));
+        } else {
+            for (String modId : reloadableMods()) {
+                Generation generation = current(modId);
+                long woven = generation.targets.stream().filter(target -> pipeline.base.containsKey(target.replace('.', '/'))).count();
+                lines.add(modId + " " + generation.source.version + " generation " + generation.id + ": " + woven + " of "
+                    + generation.targets.size() + " target classes loaded, " + generation.degraded.size() + " lenient");
+                generation.degraded.forEach((name, reason) -> lines.add("lenient " + name.replace('/', '.') + ": " + reason));
+            }
+            pipeline.failed.forEach((name, reason) -> lines.add("failed " + name.replace('/', '.') + ": " + reason));
+        }
+        lines.addAll(updateSummary.get());
+        return lines;
+    }
+
     public static Debug debug(String modId) {
         ReloadableMod mod = mod(modId);
         Generation generation = current(modId);
         ClassPipeline pipeline = HotReloadFramework.pipeline;
         if (mod == null || generation == null || pipeline == null) return null;
         return new Debug(generation.id, generation.loader, Map.copyOf(generation.holders), Linker.siteCount(modId),
-            List.copyOf(generation.degraded), List.copyOf(pipeline.failed), HotReloadFramework.bootMillis, pipeline.redefiner.name(),
+            List.copyOf(generation.degraded.keySet()), List.copyOf(pipeline.failed.keySet()), HotReloadFramework.bootMillis, pipeline.redefiner.name(),
             pipeline.redefiner.canRedefine(), mod.lastSweep);
     }
 

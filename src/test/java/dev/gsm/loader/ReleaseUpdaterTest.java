@@ -164,6 +164,16 @@ final class ReleaseUpdaterTest {
     }
 
     @Test
+    void loaderNoticeLinksTheReleasedLoaderJar() {
+        ReleaseConfig config = ReleaseConfig.loaderFromSystemProperties("0.1.2");
+        var parts = LiveUpdates.loaderNotice("0.1.3", "0.1.2", config);
+        assertTrue(parts.get(0).text().contains("gsm loader 0.1.3 is out (you have 0.1.2)"));
+        String releases = "https://github.com/Generic-Skyblock-Inc/generic-skyblock-loader/releases/";
+        assertEquals(URI.create(releases + "download/v0.1.3/gsm-loader.jar"), parts.get(1).url());
+        assertEquals(URI.create(releases + "tag/v0.1.3"), parts.get(3).url());
+    }
+
+    @Test
     void redownloadsWhenCachedJarIsCorrupted(@TempDir Path cacheDir) throws Exception {
         byte[] jar11 = fakeGsmJar("gsm", "0.1.11");
         String sha11 = sha256(jar11);

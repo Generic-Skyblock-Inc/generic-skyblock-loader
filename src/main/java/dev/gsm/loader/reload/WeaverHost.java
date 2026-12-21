@@ -22,12 +22,16 @@ final class WeaverHost implements AutoCloseable {
     private static final String SERVICES = "META-INF/services/";
     private static final String OWN_SERVICES = "hotreload-weaver/services/";
 
+    private static final ThreadLocal<String> WEAVING = new ThreadLocal<>();
+
+    private final String label;
     private final WeaverClassLoader loader;
     private final Function<Object[], Object> weaver;
     private final Set<String> targets;
 
     @SuppressWarnings("unchecked")
     WeaverHost(ModSource source, String holderPrefix, Set<String> modClasses, boolean lenient) throws Exception {
+        this.label = source.modId + (lenient ? " leniently" : "");
         ClassLoader knot = FabricLauncherBase.getLauncher().getTargetClassLoader();
         List<URL> urls = new ArrayList<>();
         urls.add(codeSource(ClassLoader.getSystemClassLoader(), "org/spongepowered/asm/launch/MixinBootstrap.class", knot));
@@ -63,10 +67,18 @@ final class WeaverHost implements AutoCloseable {
 
     @SuppressWarnings("unchecked")
     Map<String, Object> weave(String internalName, byte[] bytes) {
-        return (Map<String, Object>) weaver.apply(new Object[]{"weave", internalName, bytes});
+        String outer = WEAVING.get();
+        WEAVING.set("[" + label + " into " + internalName.replace('/', '.') + "] ");
+        try {
+            return (Map<String, Object>) weaver.apply(new Object[]{"weave", internalName, bytes});
+        } finally {
+            if (outer == null) WEAVING.remove();
+            else WEAVING.set(outer);
+        }
     }
 
     private static byte[] knotBytes(String internalName) {
+        String name = internalName.replace('/', '.');
         try {
             byte[] raw = FabricLauncherBase.getLauncher().getClassByteArray(name, false);
             return raw != null ? raw : preMixinBytes(name);
@@ -77,18 +89,6 @@ final class WeaverHost implements AutoCloseable {
                 return null;
             }
         } catch (IOException e) {
-            return null;
-        }
-        String name = internalName.replace('/', '.');
-    }
-
-    private static void log(String level, Object payload) {
-        if (payload instanceof Object[] parts) {
-            if ("error".equals(level)) ReloadLog.error(String.valueOf(parts[0]), (Throwable) parts[1]);
-            else ReloadLog.warn(String.valueOf(parts[0]), (Throwable) parts[1]);
-            return;
-        }
-        String message = String.valueOf(payload).replace("%", "%%");
             return preMixinBytes(name);
         }
     }
@@ -97,6 +97,18 @@ final class WeaverHost implements AutoCloseable {
         try {
             return FabricLauncherBase.getLauncher().getClassByteArray(name, true);
         } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static void log(String level, Object payload) {
+        String context = WEAVING.get() == null ? "" : WEAVING.get();
+        if (payload instanceof Object[] parts) {
+            if ("error".equals(level)) ReloadLog.error(context + parts[0], (Throwable) parts[1]);
+            else ReloadLog.warn(context + parts[0], (Throwable) parts[1]);
+            return;
+        }
+        String message = (context + payload).replace("%", "%%");
         switch (level) {
             case "error" -> ReloadLog.error(message);
             case "warn" -> ReloadLog.warn(message);
