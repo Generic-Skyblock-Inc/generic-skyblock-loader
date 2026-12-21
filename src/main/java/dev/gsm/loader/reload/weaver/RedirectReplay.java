@@ -589,7 +589,7 @@ final class RedirectReplay implements IExtension, Opcodes {
         if (sites == null) return;
         String owner = node.name;
         for (WrapOpSite site : sites) {
-            MethodNode method = site.method();
+            MethodNode method = currentBody(node, site.method(), site.original(), site.receiver());
             if (method.instructions.contains(site.original())) {
                 if (site.receiver() != null && method.instructions.contains(site.receiver())) {
                     method.instructions.set(site.receiver(), new VarInsnNode(ALOAD, 0));
@@ -612,6 +612,15 @@ final class RedirectReplay implements IExtension, Opcodes {
             chainWrapOperationIntoBridge(node, method, match.bridge(), match.targetCall(), site);
             log.accept("debug", "[weaver] chained @WrapOperation " + site.mixin() + " inside " + match.bridge().name + " for " + owner + "." + method.name);
         }
+    }
+
+    private static MethodNode currentBody(ClassNode node, MethodNode method, AbstractInsnNode original, AbstractInsnNode receiver) {
+        if (method.instructions.contains(original)) return method;
+        for (MethodNode candidate : node.methods) {
+            if (!candidate.name.contains(WRAPPED_SUFFIX)) continue;
+            if (candidate.instructions.contains(original) || receiver != null && candidate.instructions.contains(receiver)) return candidate;
+        }
+        return method;
     }
 
     private record BridgeMatch(MethodNode bridge, MethodInsnNode targetCall) {

@@ -40,6 +40,7 @@ dependencies {
     testImplementation("org.ow2.asm:asm-commons:$asmVersion")
     testImplementation("org.ow2.asm:asm-tree:$asmVersion")
     testImplementation("org.ow2.asm:asm-util:$asmVersion")
+    testImplementation("io.github.llamalad7:mixinextras-fabric:$mixinExtrasVersion")
     testImplementation("com.google.guava:guava:33.3.1-jre")
     testImplementation("com.google.code.gson:gson:2.11.0")
     testImplementation("org.junit.jupiter:junit-jupiter:5.14.3")

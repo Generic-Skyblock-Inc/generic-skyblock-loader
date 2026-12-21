@@ -68,7 +68,8 @@ final class WeaverHost implements AutoCloseable {
 
     private static byte[] knotBytes(String internalName) {
         try {
-            return FabricLauncherBase.getLauncher().getClassByteArray(internalName.replace('/', '.'), false);
+            byte[] raw = FabricLauncherBase.getLauncher().getClassByteArray(name, false);
+            return raw != null ? raw : preMixinBytes(name);
         } catch (IllegalStateException early) {
             try (InputStream in = FabricLauncherBase.getLauncher().getTargetClassLoader().getResourceAsStream(internalName + ".class")) {
                 return in == null ? null : in.readAllBytes();
@@ -78,6 +79,7 @@ final class WeaverHost implements AutoCloseable {
         } catch (IOException e) {
             return null;
         }
+        String name = internalName.replace('/', '.');
     }
 
     private static void log(String level, Object payload) {
@@ -87,6 +89,14 @@ final class WeaverHost implements AutoCloseable {
             return;
         }
         String message = String.valueOf(payload).replace("%", "%%");
+            return preMixinBytes(name);
+        }
+    }
+
+    private static byte[] preMixinBytes(String name) {
+        try {
+            return FabricLauncherBase.getLauncher().getClassByteArray(name, true);
+        } catch (IOException | RuntimeException e) {
         switch (level) {
             case "error" -> ReloadLog.error(message);
             case "warn" -> ReloadLog.warn(message);

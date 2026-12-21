@@ -27,6 +27,10 @@ import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.TryCatchBlockNode;
+import org.objectweb.asm.util.Printer;
+import org.objectweb.asm.util.Textifier;
+import org.objectweb.asm.util.TraceMethodVisitor;
 import org.spongepowered.asm.launch.MixinBootstrap;
 import org.spongepowered.asm.mixin.FabricUtil;
 import org.spongepowered.asm.mixin.MixinEnvironment;
@@ -132,7 +136,7 @@ public final class WeaverEntry implements Function<Object[], Object> {
             pregenerateLocalRefs();
             Map<String, Object> result = new HashMap<>();
             if (mixinInterface && !target) {
-                result.put("bytes", changed ? write(node) : input);
+                result.put("bytes", changed ? keepUntouchedCode(base, write(node)) : input);
                 result.put("kind", "interface");
                 return result;
             }
@@ -140,7 +144,7 @@ public final class WeaverEntry implements Function<Object[], Object> {
             node = relocateGenerated(node, generated);
             String holderName = holderPrefix + internal.replace('/', '$');
             Outliner.Result outlined = new Outliner(modId, holderName, modClasses::contains, WeaverService::classBytes).outline(base, node);
-            result.put("bytes", write(outlined.target()));
+            result.put("bytes", keepUntouchedCode(base, write(outlined.target())));
             if (outlined.holder() != null) {
                 result.put("holder", write(outlined.holder()));
                 result.put("holderName", holderName);
@@ -223,5 +227,35 @@ public final class WeaverEntry implements Function<Object[], Object> {
         ClassWriter writer = new MixinClassWriter(ClassWriter.COMPUTE_FRAMES);
         node.accept(writer);
         return writer.toByteArray();
+    }
+
+    private static byte[] keepUntouchedCode(ClassNode base, byte[] woven) {
+        Map<String, MethodNode> originals = new HashMap<>();
+        for (MethodNode method : base.methods) originals.put(method.name + method.desc, method);
+        ClassNode node = read(woven, 0);
+        for (MethodNode method : node.methods) {
+            MethodNode original = originals.get(method.name + method.desc);
+            if (original == null || !code(original).equals(code(method))) continue;
+            method.instructions = original.instructions;
+            method.tryCatchBlocks = original.tryCatchBlocks;
+            method.localVariables = original.localVariables;
+            method.maxStack = original.maxStack;
+            method.maxLocals = original.maxLocals;
+        }
+        ClassWriter writer = new ClassWriter(0);
+        node.accept(writer);
+        return writer.toByteArray();
+    }
+
+    private static String code(MethodNode method) {
+        Printer printer = new Textifier(Opcodes.ASM9) {
+            @Override
+            public void visitFrame(int type, int numLocal, Object[] local, int numStack, Object[] stack) {
+            }
+        };
+        TraceMethodVisitor visitor = new TraceMethodVisitor(printer);
+        for (TryCatchBlockNode block : method.tryCatchBlocks) block.accept(visitor);
+        method.instructions.accept(visitor);
+        return printer.getText().toString();
     }
 }
